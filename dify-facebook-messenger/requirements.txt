@@ -1,0 +1,2 @@
+# HTTP client for Facebook Send API
+httpx>=0.27.0

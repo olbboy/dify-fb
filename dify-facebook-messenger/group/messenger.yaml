@@ -1,0 +1,111 @@
+name: messenger
+label:
+  en_US: Messenger Settings
+  zh_Hans: Messenger 设置
+  pt_BR: Configuracoes do Messenger
+  ja_JP: Messenger設定
+
+settings:
+  - name: verify_token
+    type: secret-input
+    required: true
+    label:
+      en_US: Verify Token
+      zh_Hans: 验证令牌
+      pt_BR: Token de Verificacao
+      ja_JP: 検証トークン
+    placeholder:
+      en_US: Enter your webhook verify token
+      zh_Hans: 输入您的 webhook 验证令牌
+      pt_BR: Digite seu token de verificacao do webhook
+      ja_JP: Webhook検証トークンを入力
+    help:
+      en_US: Token for Facebook webhook verification. Set the same value in Facebook Developer Portal.
+      zh_Hans: 用于 Facebook webhook 验证的令牌。在 Facebook 开发者门户中设置相同的值。
+      pt_BR: Token para verificacao do webhook do Facebook. Defina o mesmo valor no Portal do Desenvolvedor do Facebook.
+      ja_JP: Facebook webhook検証用トークン。Facebook開発者ポータルで同じ値を設定してください。
+
+  - name: page_access_token
+    type: secret-input
+    required: true
+    label:
+      en_US: Page Access Token
+      zh_Hans: 页面访问令牌
+      pt_BR: Token de Acesso da Pagina
+      ja_JP: ページアクセストークン
+    placeholder:
+      en_US: Enter your Facebook Page Access Token
+      zh_Hans: 输入您的 Facebook 页面访问令牌
+      pt_BR: Digite seu Token de Acesso da Pagina do Facebook
+      ja_JP: FacebookページアクセストークンをΒ入力
+    help:
+      en_US: Facebook Page Access Token for sending messages via Send API. Generate from Facebook Developer Portal.
+      zh_Hans: 用于通过发送 API 发送消息的 Facebook 页面访问令牌。从 Facebook 开发者门户生成。
+      pt_BR: Token de acesso da pagina do Facebook para enviar mensagens via Send API. Gere no Portal do Desenvolvedor do Facebook.
+      ja_JP: Send APIでメッセージを送信するためのFacebookページアクセストークン。Facebook開発者ポータルから生成してください。
+
+  - name: app_secret
+    type: secret-input
+    required: false
+    label:
+      en_US: App Secret (Optional)
+      zh_Hans: 应用密钥（可选）
+      pt_BR: Segredo do App (Opcional)
+      ja_JP: アプリシークレット（オプション）
+    placeholder:
+      en_US: Enter your Facebook App Secret
+      zh_Hans: 输入您的 Facebook 应用密钥
+      pt_BR: Digite seu Segredo do App do Facebook
+      ja_JP: Facebookアプリシークレットを入力
+    help:
+      en_US: Facebook App Secret for X-Hub-Signature-256 validation. Recommended for security.
+      zh_Hans: 用于 X-Hub-Signature-256 验证的 Facebook 应用密钥。建议启用以提高安全性。
+      pt_BR: Segredo do App do Facebook para validacao X-Hub-Signature-256. Recomendado para seguranca.
+      ja_JP: X-Hub-Signature-256検証用Facebookアプリシークレット。セキュリティのために推奨。
+
+  - name: dify_app_id
+    type: text-input
+    required: true
+    label:
+      en_US: Dify App ID
+      zh_Hans: Dify 应用 ID
+      pt_BR: ID do App Dify
+      ja_JP: Dify アプリ ID
+    placeholder:
+      en_US: Enter your Dify App ID
+      zh_Hans: 输入您的 Dify 应用 ID
+      pt_BR: Digite o ID do seu App Dify
+      ja_JP: Dify アプリ IDを入力
+    help:
+      en_US: The Dify Chatflow or Workflow app to invoke. Must be in the same workspace as this plugin.
+      zh_Hans: 要调用的 Dify 聊天流或工作流应用。必须与此插件在同一工作区。
+      pt_BR: O app Dify Chatflow ou Workflow a ser invocado. Deve estar no mesmo workspace deste plugin.
+      ja_JP: 呼び出すDify ChatflowまたはWorkflowアプリ。このプラグインと同じワークスペースにある必要があります。
+
+  - name: dify_app_type
+    type: select
+    required: true
+    default: chat
+    label:
+      en_US: App Type
+      zh_Hans: 应用类型
+      pt_BR: Tipo de App
+      ja_JP: アプリタイプ
+    options:
+      - value: chat
+        label:
+          en_US: Chatflow
+          zh_Hans: 聊天流
+          pt_BR: Chatflow
+          ja_JP: チャットフロー
+      - value: workflow
+        label:
+          en_US: Workflow
+          zh_Hans: 工作流
+          pt_BR: Workflow
+          ja_JP: ワークフロー
+    help:
+      en_US: Type of Dify app. Chatflow maintains conversation context; Workflow processes single requests.
+      zh_Hans: Dify 应用类型。聊天流保持对话上下文；工作流处理单个请求。
+      pt_BR: Tipo de app Dify. Chatflow mantem contexto de conversa; Workflow processa requisicoes unicas.
+      ja_JP: Difyアプリのタイプ。Chatflowは会話コンテキストを維持し、Workflowは単一リクエストを処理します。

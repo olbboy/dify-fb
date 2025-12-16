@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="messengerGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#00B2FF;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#006AFF;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#9B30FF;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background circle -->
+  <circle cx="128" cy="128" r="120" fill="url(#messengerGradient)"/>
+
+  <!-- Chat bubble shape -->
+  <path d="M128 48c-44.2 0-80 32.2-80 72 0 22.7 11.4 43 29.2 56.5L72 208l35.5-19.5c6.5 1.8 13.4 2.8 20.5 2.8 44.2 0 80-32.2 80-72S172.2 48 128 48z"
+        fill="white"/>
+
+  <!-- Lightning bolt / message indicator -->
+  <path d="M148 88l-36 44h24l-8 36 36-44h-24l8-36z"
+        fill="url(#messengerGradient)"/>
+</svg>

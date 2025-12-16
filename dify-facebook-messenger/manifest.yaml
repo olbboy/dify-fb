@@ -1,0 +1,27 @@
+version: 0.0.1
+type: extension
+author: dify-community
+name: facebook-messenger
+label:
+  en_US: Facebook Messenger
+  zh_Hans: Facebook Messenger
+  pt_BR: Facebook Messenger
+  ja_JP: Facebook Messenger
+description:
+  en_US: Integrate Dify Chatflow/Workflow apps with Facebook Messenger via webhooks. Receives messages, invokes Dify apps, and sends replies.
+  zh_Hans: 通过 webhooks 将 Dify 聊天流/工作流应用与 Facebook Messenger 集成。接收消息、调用 Dify 应用并发送回复。
+  pt_BR: Integre aplicativos Dify Chatflow/Workflow com o Facebook Messenger via webhooks. Recebe mensagens, invoca aplicativos Dify e envia respostas.
+  ja_JP: Webhookを介してDify Chatflow/WorkflowアプリをFacebook Messengerと統合します。メッセージを受信し、Difyアプリを呼び出し、返信を送信します。
+icon: icon.svg
+resource:
+  memory: 256
+  permission:
+    storage:
+      enabled: true
+      size: 10485760
+    endpoint:
+      enabled: true
+
+plugins:
+  endpoints:
+    - endpoints/messenger_webhook.yaml

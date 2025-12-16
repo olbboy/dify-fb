@@ -1,0 +1,5 @@
+path: /messenger/webhook
+method: GET,POST
+extra:
+  python:
+    source: endpoints/messenger_webhook.py
