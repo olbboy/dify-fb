@@ -8,10 +8,21 @@ Implementation completed in Phase 02 and Phase 03.
 import hmac
 import hashlib
 import json
+import logging
+import secrets
 from typing import Mapping
 
+import httpx
 from werkzeug import Request, Response
 from dify_plugin import Endpoint
+
+logger = logging.getLogger(__name__)
+
+# Constants
+FACEBOOK_API_VERSION = "v20.0"
+HTTPX_TIMEOUT_SECONDS = 10.0
+MESSENGER_MAX_MESSAGE_LENGTH = 2000
+MAX_INPUT_TEXT_LENGTH = 5000
 
 
 class MessengerWebhook(Endpoint):
@@ -22,6 +33,51 @@ class MessengerWebhook(Endpoint):
     - GET: Facebook webhook verification (hub.challenge)
     - POST: Incoming messages and postbacks
     """
+
+    # =========================================================================
+    # Utility Methods
+    # =========================================================================
+
+    def _mask_id(self, user_id: str) -> str:
+        """
+        Mask user ID for safe logging (PII protection).
+
+        Args:
+            user_id: Facebook PSID or Page ID
+
+        Returns:
+            Masked ID like "1234***5678" or "***" if too short
+        """
+        if not user_id or len(user_id) < 8:
+            return "***"
+        return f"{user_id[:4]}***{user_id[-4:]}"
+
+    def _validate_text(
+        self, text: str | None, max_len: int = MAX_INPUT_TEXT_LENGTH
+    ) -> str:
+        """
+        Validate and sanitize text input.
+
+        Strips whitespace, limits length, removes control characters.
+
+        Args:
+            text: Raw input text
+            max_len: Maximum allowed length
+
+        Returns:
+            Sanitized text string
+        """
+        if not text:
+            return ""
+        # Strip whitespace and limit length
+        text = text.strip()[:max_len]
+        # Remove null bytes and non-printable control characters
+        text = "".join(c for c in text if c.isprintable() or c in "\n\r\t")
+        return text
+
+    # =========================================================================
+    # Main Entry Point
+    # =========================================================================
 
     def _invoke(self, r: Request, values: Mapping, settings: Mapping) -> Response:
         """
@@ -47,15 +103,19 @@ class MessengerWebhook(Endpoint):
 
         Facebook sends: hub.mode, hub.verify_token, hub.challenge
         We must return hub.challenge if token matches.
+
+        Uses constant-time comparison to prevent timing attacks.
         """
         mode = r.args.get("hub.mode")
-        token = r.args.get("hub.verify_token")
+        token = r.args.get("hub.verify_token", "")
         challenge = r.args.get("hub.challenge")
 
         verify_token = settings.get("verify_token", "")
 
-        if mode == "subscribe" and token == verify_token:
-            return Response(challenge, status=200, content_type="text/plain")
+        # Use constant-time comparison to prevent timing attacks
+        if mode == "subscribe" and token and verify_token:
+            if secrets.compare_digest(token, verify_token):
+                return Response(challenge, status=200, content_type="text/plain")
 
         return Response("Forbidden", status=403)
 
@@ -72,17 +132,25 @@ class MessengerWebhook(Endpoint):
 
         Returns:
             True if signature valid or no secret configured
+            False if signature invalid or missing when secret is configured
         """
-        if not signature or not app_secret:
-            return True  # Skip validation if no secret
+        if not app_secret:
+            # No secret configured - skip validation (backward compatible)
+            # Recommended: Configure app_secret in production
+            return True
+
+        if not signature:
+            logger.warning("Missing X-Hub-Signature-256 header")
+            return False
 
         if not signature.startswith("sha256="):
+            logger.warning("Invalid signature format")
             return False
 
         expected = "sha256=" + hmac.new(
             app_secret.encode("utf-8"),
             payload,
-            hashlib.sha256
+            hashlib.sha256,
         ).hexdigest()
 
         return hmac.compare_digest(signature, expected)
@@ -149,37 +217,330 @@ class MessengerWebhook(Endpoint):
                 # Text message
                 if "message" in event:
                     msg = event["message"]
-                    text = msg.get("text")
+                    text = self._validate_text(msg.get("text"))
                     if text:
                         messages.append({
                             "type": "text",
                             "sender_id": sender_id,
                             "recipient_id": recipient_id,
                             "text": text,
-                            "message_id": msg.get("mid")
+                            "message_id": msg.get("mid"),
                         })
 
                 # Postback (button click)
                 elif "postback" in event:
                     postback = event["postback"]
-                    messages.append({
-                        "type": "postback",
-                        "sender_id": sender_id,
-                        "recipient_id": recipient_id,
-                        "payload": postback.get("payload", ""),
-                        "title": postback.get("title", "")
-                    })
+                    payload = self._validate_text(
+                        postback.get("payload"), max_len=1000
+                    )
+                    title = self._validate_text(
+                        postback.get("title"), max_len=500
+                    )
+                    if payload or title:
+                        messages.append({
+                            "type": "postback",
+                            "sender_id": sender_id,
+                            "recipient_id": recipient_id,
+                            "payload": payload,
+                            "title": title,
+                        })
 
         return messages
 
+    # =========================================================================
+    # Phase 03: Storage, Dify Integration, and Messenger Send API
+    # =========================================================================
+
+    def _get_storage_key(self, page_id: str, sender_id: str) -> str:
+        """
+        Generate storage key for conversation mapping.
+
+        Format: conv:{page_id}:{sender_id}
+        This ensures unique keys per page-user pair.
+        """
+        return f"conv:{page_id}:{sender_id}"
+
+    def _get_conversation_id(self, page_id: str, sender_id: str) -> str | None:
+        """
+        Retrieve existing conversation_id from Dify storage.
+
+        Args:
+            page_id: Facebook Page ID (recipient)
+            sender_id: User's PSID
+
+        Returns:
+            Existing conversation_id or None if not found
+        """
+        key = self._get_storage_key(page_id, sender_id)
+        try:
+            data = self.session.storage.get(key)
+            if data:
+                return data.decode("utf-8")
+        except Exception as e:
+            logger.warning("Failed to get conversation_id: %s", e)
+        return None
+
+    def _set_conversation_id(
+        self, page_id: str, sender_id: str, conv_id: str
+    ) -> None:
+        """
+        Store conversation_id in Dify storage.
+
+        Args:
+            page_id: Facebook Page ID (recipient)
+            sender_id: User's PSID
+            conv_id: Dify conversation ID to persist
+        """
+        key = self._get_storage_key(page_id, sender_id)
+        try:
+            self.session.storage.set(key, conv_id.encode("utf-8"))
+        except Exception as e:
+            logger.warning("Failed to set conversation_id: %s", e)
+
+    def _invoke_dify_app(
+        self,
+        settings: Mapping,
+        user_input: str,
+        page_id: str,
+        sender_id: str,
+    ) -> tuple[str, str | None]:
+        """
+        Invoke Dify Chatflow or Workflow app.
+
+        Args:
+            settings: Endpoint configuration
+            user_input: User's message text
+            page_id: Facebook Page ID
+            sender_id: User's PSID
+
+        Returns:
+            Tuple of (response_text, conversation_id or None)
+        """
+        app_id = settings.get("dify_app_id", "")
+        app_type = settings.get("dify_app_type", "chat")
+
+        if not app_id:
+            return "Configuration error: Dify App ID not set.", None
+
+        inputs = {"query": user_input}
+
+        try:
+            if app_type == "chat":
+                return self._invoke_chat_app(app_id, inputs, page_id, sender_id)
+            else:
+                return self._invoke_workflow_app(app_id, inputs)
+        except Exception as e:
+            logger.exception("Dify invocation failed")
+            return f"Sorry, I couldn't process your message. Please try again later.", None
+
+    def _invoke_chat_app(
+        self,
+        app_id: str,
+        inputs: dict,
+        page_id: str,
+        sender_id: str,
+    ) -> tuple[str, str | None]:
+        """
+        Invoke Dify Chatflow app with conversation context.
+
+        Maintains conversation history by retrieving and storing
+        conversation_id in persistent storage.
+        """
+        conv_id = self._get_conversation_id(page_id, sender_id)
+
+        result = self.session.app.chat.invoke(
+            app_id=app_id,
+            inputs=inputs,
+            response_mode="blocking",
+            conversation_id=conv_id or "",
+            files=[],
+        )
+
+        answer = result.get("answer", "")
+        new_conv_id = result.get("conversation_id")
+
+        return answer, new_conv_id
+
+    def _invoke_workflow_app(
+        self, app_id: str, inputs: dict
+    ) -> tuple[str, None]:
+        """
+        Invoke Dify Workflow app.
+
+        Workflows are stateless - no conversation_id tracking needed.
+        """
+        result = self.session.app.workflow.invoke(
+            app_id=app_id,
+            inputs=inputs,
+            response_mode="blocking",
+            files=[],
+        )
+
+        # Workflow returns outputs in data.outputs
+        data = result.get("data", {})
+        outputs = data.get("outputs", {})
+
+        # Try common output keys, fallback to stringified outputs
+        answer = (
+            outputs.get("text")
+            or outputs.get("result")
+            or outputs.get("answer")
+            or outputs.get("output")
+        )
+
+        if not answer and outputs:
+            # If no standard key found, use first non-empty value
+            for value in outputs.values():
+                if value:
+                    answer = str(value)
+                    break
+
+        return answer or "No response generated.", None
+
+    def _send_messenger_reply(
+        self,
+        recipient_id: str,
+        text: str,
+        page_access_token: str,
+    ) -> bool:
+        """
+        Send reply via Facebook Messenger Send API.
+
+        Args:
+            recipient_id: User's PSID
+            text: Message text to send
+            page_access_token: Facebook Page Access Token
+
+        Returns:
+            True if send successful, False otherwise
+        """
+        url = f"https://graph.facebook.com/{FACEBOOK_API_VERSION}/me/messages"
+
+        payload = {
+            "recipient": {"id": recipient_id},
+            "message": {"text": text},
+            "access_token": page_access_token,
+        }
+
+        try:
+            with httpx.Client(timeout=HTTPX_TIMEOUT_SECONDS) as client:
+                response = client.post(url, json=payload)
+                if response.status_code != 200:
+                    logger.warning(
+                        "Send API returned %s: %s",
+                        response.status_code,
+                        response.text,
+                    )
+                return response.status_code == 200
+        except httpx.TimeoutException:
+            logger.warning(
+                "Send API timeout for recipient %s", self._mask_id(recipient_id)
+            )
+            return False
+        except Exception as e:
+            logger.exception("Send API error")
+            return False
+
+    def _split_message(
+        self, text: str, max_length: int = MESSENGER_MAX_MESSAGE_LENGTH
+    ) -> list[str]:
+        """
+        Split long messages into chunks for Messenger.
+
+        Messenger has a 2000 character limit per message.
+        Splits at word boundaries when possible.
+
+        Args:
+            text: Full message text
+            max_length: Maximum characters per chunk
+
+        Returns:
+            List of message chunks
+        """
+        if not text:
+            return []
+
+        if len(text) <= max_length:
+            return [text]
+
+        chunks = []
+        remaining = text
+
+        while remaining:
+            if len(remaining) <= max_length:
+                chunks.append(remaining)
+                break
+
+            # Find last space within limit for clean break
+            split_at = remaining.rfind(" ", 0, max_length)
+            if split_at <= 0:
+                # No space found, force split at max_length
+                split_at = max_length
+
+            chunks.append(remaining[:split_at].rstrip())
+            remaining = remaining[split_at:].lstrip()
+
+        return chunks
+
     def _process_messages(self, messages: list[dict], settings: Mapping) -> None:
         """
-        Process extracted messages.
+        Process extracted messages: invoke Dify, send reply.
 
-        Implementation in Phase 03:
-        1. Get/create conversation_id from storage
-        2. Invoke Dify app (chat or workflow)
-        3. Send response via Messenger Send API
+        Orchestrates the full message handling flow:
+        1. Extract user input from message
+        2. Invoke appropriate Dify app (chat or workflow)
+        3. Store conversation_id for chat apps
+        4. Send response via Messenger Send API
         """
-        # Phase 03 implementation
-        pass
+        page_access_token = settings.get("page_access_token", "")
+
+        if not page_access_token:
+            logger.error("Page access token not configured")
+            return
+
+        for msg in messages:
+            sender_id = msg.get("sender_id")
+            page_id = msg.get("recipient_id")  # Recipient is the page
+
+            if not sender_id or not page_id:
+                continue
+
+            # Extract user input based on message type
+            user_input = self._extract_user_input(msg)
+            if not user_input:
+                continue
+
+            # Invoke Dify app
+            response_text, new_conv_id = self._invoke_dify_app(
+                settings, user_input, page_id, sender_id
+            )
+
+            # Store conversation_id for chat apps (maintains context)
+            if new_conv_id:
+                self._set_conversation_id(page_id, sender_id, new_conv_id)
+
+            # Send reply to user
+            if response_text:
+                chunks = self._split_message(response_text)
+                for chunk in chunks:
+                    success = self._send_messenger_reply(
+                        sender_id, chunk, page_access_token
+                    )
+                    if not success:
+                        logger.warning(
+                            "Failed to send message chunk to %s",
+                            self._mask_id(sender_id),
+                        )
+
+    def _extract_user_input(self, msg: dict) -> str:
+        """
+        Extract user input text from message dict.
+
+        Handles both text messages and postback events.
+        """
+        if msg["type"] == "text":
+            return msg.get("text", "")
+        elif msg["type"] == "postback":
+            # Use postback payload or title as input
+            return msg.get("payload") or msg.get("title", "")
+        return ""
